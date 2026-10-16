@@ -14,11 +14,28 @@ Paper: https://doi.org/10.1093/biostatistics/kxag012
 ```bash
 git clone https://github.com/junseonghwan/nbsr.git
 cd nbsr
-python -m pip install -e .      # -e for development
-pytest tests                    # 43 tests
+python -m pip install -e .      # installs the `nbsr` command; -e for development
+pytest tests                    # 63 tests
 ```
 
-`requirements.txt` pins a set of versions known to work together.
+`requirements.txt` pins a set of versions known to work together (`pip install -r requirements.txt` first if
+the loose requirements of `setup.py` pull in something incompatible).
+
+## Quick start
+
+A data directory `DATA` with `Y.csv` (counts) and `X.csv` (sample metadata, see below), a two-level covariate
+`trt` in `X.csv` with levels `null` and `alt`:
+
+```bash
+nbsr train DATA trt --pivot                                              # fit: DATA/prior/prior.json, DATA/nbsr_*.csv
+nbsr results DATA trt alt null --absolute_fc --laplace_draws 2000       # DATA/trt__alt_vs_null/
+```
+
+`train` runs the two stages of the workflow (`prior`, then `fit`) in one go; `results` turns the fit into
+per-feature tables for the contrast `alt` vs `null`: `contrast.csv`, and `nbsr_results.csv` with the
+compositional shift removed (`--absolute_fc`, recommended). Several covariates are given as
+`nbsr train DATA trt batch ...`. The example below on `data/test` (200 features, 20 samples) runs in under a
+minute.
 
 ## Input files
 
@@ -53,20 +70,25 @@ approach targets panels of hundreds to a few thousand features.
 
 ## Workflow
 
-Two stages, run by two commands (or `train`, which runs both):
+Two stages, run by two commands (or `train`, which runs both). `nbsr` is the console script installed by
+`pip install -e .`; `python nbsr/main.py` is the same program.
 
 ```
-python nbsr/main.py prior DATA var1 [var2 ...] [options]    # stage 1 -> DATA/prior/prior.json
-python nbsr/main.py fit   DATA var1 [var2 ...] --prior DATA/prior/prior.json [options]
-python nbsr/main.py results DATA var1 level_numerator level_denominator [options]
+nbsr prior   DATA var1 [var2 ...] [options]                             # stage 1 -> DATA/prior/prior.json
+nbsr fit     DATA var1 [var2 ...] --prior DATA/prior/prior.json [options]   # stage 2 -> DATA/nbsr_*.csv
+nbsr train   DATA var1 [var2 ...] [options]                             # both
+nbsr results DATA var1 level_numerator level_denominator [options]
 ```
 
 **Stage 1, `prior`: empirical prior elicitation.** A diffuse fit (prior sd `--stage1_prior_sd`, default 10, on
 every covariate, at `--stage1_iterations`, default half of `-i`) gives near-maximum-likelihood coefficients and
 their standard errors; for each covariate the prior sd is then set so that a zero-centred normal's upper tail
 matches the precision-weighted `--prior_quantile` (default 0.95) of |beta| across features (the DESeq2
-recipe). `prior.json` records the sds, their squares as `sigma_beta2` for the Stan model, the fitted
-dispersion-model parameters, and the path of the diffuse fit's checkpoint used as a warm start.
+recipe). The diffuse fit's outputs (the same files as `fit` writes, below) go to `DATA/prior/` together with
+`beta_mode.csv` (its coefficients, covariates by features, usable as Stan inits) and `prior.json`, which
+records the sds, their squares as `sigma_beta2` for the Stan model, the fitted dispersion-model parameters,
+the path of the checkpoint used as a warm start by `fit`, the features ranked by pooled fitted proportion
+(`features_by_abundance`, 0-based column indices of `Y.csv`) and the top-10% reference set (`reference_top10`).
 The sd is deliberately not learned jointly with `beta`: the joint mode collapses to the spread of the null
 coefficients and over-shrinks the real effects.
 
@@ -105,7 +127,7 @@ directory (one value per feature) switches to fixed dispersions.
 ## Inference
 
 ```
-python nbsr/main.py results DATA var1 level_numerator level_denominator [--ref_top_frac 0.1] [--laplace_draws 2000]
+nbsr results DATA var1 level_numerator level_denominator --absolute_fc [--laplace_draws 2000] [--ref_top_frac 0.1] [--seed 0]
 ```
 
 creates `DATA/var1__level_numerator_vs_level_denominator/` containing
@@ -113,15 +135,21 @@ creates `DATA/var1__level_numerator_vs_level_denominator/` containing
 - `contrast.csv`, one row per feature: the reference-free CLR contrast `delta_clr` (the coefficient
   difference between the two levels, centred across features, so it does not depend on the pivot) and its
   standard error from the Hessian; the compositional shift, the mode of `delta_clr` over the reference set
-  (all features, or the top `--ref_top_frac` by pooled fitted proportion with a floor of `--ref_min`), and
-  the absolute-abundance effect `delta_adj = delta_clr - shift` with Wald `z`, `pvalue`, BH `padj` and the
-  posterior sign probability `ppos = Phi(z)`; with `--laplace_draws S`, draws of `beta` from the Laplace
-  approximation in which the shift is recomputed per draw give `post_mean`, `post_sd`, `q025`, `q975`,
-  `ppos_draws` and `lfsr_draws`, so the shift's uncertainty and its covariance with each effect are included.
+  (all features by default, or the top `--ref_top_frac` by pooled fitted proportion with a floor of
+  `--ref_min`, default 30; `pooled_proportion` and the `reference` flag are in the table), and the
+  absolute-abundance effect `delta_adj = delta_clr - shift` with Wald `z`, `pvalue`, BH `padj`, the posterior sign probability
+  `ppos = Phi(z)` and `padj_lfsr`, BH applied to `2 * min(ppos, 1 - ppos)` (the p-value analogue used for
+  the HMC output). With `--laplace_draws S`, draws of `beta` from the Laplace approximation in which the
+  shift is recomputed per draw give `post_mean`, `post_sd`, `q025`, `q975`, `ppos_draws`, `lfsr_draws` and
+  `padj_lfsr_draws` (BH on the Gaussian tail of `post_mean / post_sd`, so it is not floored at `1/S`), so
+  the shift's uncertainty and its covariance with each effect are included. `--seed` fixes the draws.
 - `contrast_summary.json`: the shift, the reference-set size, and the shift's spread across draws.
-- `nbsr_results.h5` and `nbsr_results.csv`: per-sample log relative-abundance ratios with Wald tests
-  (`--absolute_fc` subtracts the shift from them too) and `covariance.pth`, the per-sample covariance of the
-  ratios across features (`--skip_cov` to omit).
+- `nbsr_results.h5` and `nbsr_results.csv`: per-sample log relative-abundance ratios with delta-method
+  standard errors and Wald tests, and `covariance.pth`, the per-sample covariance of the ratios across
+  features (`--skip_cov` to omit). `--absolute_fc` (recommended) subtracts the shift from the ratios so
+  that `log2FC` is the absolute-abundance effect; with the default reference set (all features) this is
+  the inference of the paper, the mode over all features subtracted from the log ratios. Without the flag
+  the ratios are relative to the composition and `log2FC` of an unchanged feature is minus the shift.
 
 Standard errors come from the Cholesky factor of the negative Hessian; `--recompute_hessian` recomputes it
 from the checkpoint instead of reading `hessian.npy`.
@@ -129,8 +157,8 @@ from the checkpoint instead of reading `hessian.npy`.
 ## Example
 
 ```
-python nbsr/main.py train data/test trt -i 10000 --pivot
-python nbsr/main.py results data/test trt alt null --ref_top_frac 0.1 --laplace_draws 2000
+nbsr train data/test trt -i 10000 --pivot
+nbsr results data/test trt alt null --absolute_fc --laplace_draws 2000
 ```
 
 `data/test` has 200 features and 20 samples with one two-level covariate `trt` (`null` vs `alt`), generated by

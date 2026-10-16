@@ -6,6 +6,7 @@ and writes prior.json. `nbsr fit` and the Stan pipeline both read that file.
 """
 import copy
 import json
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -51,7 +52,10 @@ def deseq2_composition(counts_pd, coldata_pd, column_names, n_cpus=4):
     meta.index = counts.index
     design = "~" + " + ".join(column_names) if column_names else "~1"
     dds = DeseqDataSet(counts=counts, metadata=meta, design=design, inference=DefaultInference(n_cpus=n_cpus), quiet=True)
-    dds.deseq2()
+    with warnings.catch_warnings():
+        # pydeseq2 0.5.2 assigns a boolean array into a float column of dds.var (pandas FutureWarning).
+        warnings.simplefilter("ignore", FutureWarning)
+        dds.deseq2()
     mu = np.asarray(dds.layers["_mu_hat"], dtype=np.float64)   # samples x features
     pi_hat = torch.tensor(mu / mu.sum(1, keepdims=True), dtype=torch.float64)
     return pi_hat

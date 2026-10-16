@@ -1,3 +1,5 @@
+import warnings
+
 import anndata as ad
 import numpy as np
 import pandas as pd
@@ -49,10 +51,13 @@ class Dataset:
             refit_cooks=True,
             inference=inference,
         )
-        dds.fit_size_factors()
-        dds.fit_genewise_dispersions()
-        dds.fit_dispersion_trend()
-        dds.fit_dispersion_prior()
+        with warnings.catch_warnings():
+            # pydeseq2 0.5.2 assigns a boolean array into a float column of dds.var (pandas FutureWarning).
+            warnings.simplefilter("ignore", FutureWarning)
+            dds.fit_size_factors()
+            dds.fit_genewise_dispersions()
+            dds.fit_dispersion_trend()
+            dds.fit_dispersion_prior()
         #dds.fit_MAP_dispersions()
         a0, a1 = dds.uns["trend_coeffs"]
         disp_prior_var = dds.uns['prior_disp_var']
