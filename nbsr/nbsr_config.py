@@ -42,6 +42,12 @@ class NBSRConfig():
     eb_iterations: int = 3000            # iterations for fitting the dispersion model at DESeq2's composition
     eb_lr: float = 0.05
     use_cuda_if_available: bool = True
+    # Contaminated ("bloom") observation model, nbsr/nbsr_bloom.py; requires trended_dispersion.
+    bloom_mixture: bool = False
+    bloom_eps_init: float = 0.01        # initial / prior-centre bloom probability
+    bloom_eps_prior_sd: float = 1.0     # sd of the normal prior on logit eps
+    bloom_lambda_init: float = 30.0     # initial / prior-centre bloom multiplier
+    bloom_lambda_prior_sd: float = 1.0  # sd of the normal prior on log lambda
 
     def dump_json(self, file: str | Path):
         """Write the config (incl. derived paths) to disk for provenance."""

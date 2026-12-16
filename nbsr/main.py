@@ -49,6 +49,9 @@ def model_options(f):
         click.option("--update_dispersion", is_flag=True, default=False, help="Optimise a loaded dispersion model jointly with beta."),
         click.option("--estimate_dispersion_sd", is_flag=True, default=False, help="Per-feature sd for the log-normal dispersion prior (free-dispersion model)."),
         click.option("--pivot", is_flag=True, default=False, help="Fix the last feature's coefficients at zero (reference category)."),
+        click.option("--bloom_mixture", is_flag=True, default=False, help="Contaminated NB observation model: y ~ (1-eps) NB(mu) + eps NB(lambda mu) (microbiome blooms)."),
+        click.option("--bloom_eps", nargs=2, type=float, default=(0.01, 1.0), show_default=True, help="Bloom probability: initial value / prior centre, and sd of the prior on its logit."),
+        click.option("--bloom_lambda", nargs=2, type=float, default=(30.0, 1.0), show_default=True, help="Bloom multiplier: initial value / prior centre, and sd of the prior on its log."),
     ]
     for opt in reversed(opts):
         f = opt(f)
@@ -72,7 +75,7 @@ def prior_options(f):
 
 def make_config(data_path, vars, out, iterations, lr, trended_dispersion, z_columns, z_log, z_total_counts, dispersion_link,
                 no_feature_offsets, b_pi_prior, sigma_bj_prior_sd, sigma_b, dispersion_model_file, update_dispersion,
-                estimate_dispersion_sd, pivot, **extra):
+                estimate_dispersion_sd, pivot, bloom_mixture, bloom_eps, bloom_lambda, **extra):
     data_path = Path(data_path)
     return NBSRConfig(counts_path=data_path / "Y.csv", coldata_path=data_path / "X.csv",
                       output_path=Path(out) if out else data_path, column_names=list(vars),
@@ -81,7 +84,9 @@ def make_config(data_path, vars, out, iterations, lr, trended_dispersion, z_colu
                       dispersion_link=dispersion_link, feature_offsets=not no_feature_offsets,
                       b_pi_prior_mean=b_pi_prior[0], b_pi_prior_sd=b_pi_prior[1], sigma_bj_prior_sd=sigma_bj_prior_sd,
                       sigma_b=sigma_b, dispersion_model_file=dispersion_model_file, update_dispersion=update_dispersion,
-                      estimate_dispersion_sd=estimate_dispersion_sd, pivot=pivot, **extra)
+                      estimate_dispersion_sd=estimate_dispersion_sd, pivot=pivot,
+                      bloom_mixture=bloom_mixture, bloom_eps_init=bloom_eps[0], bloom_eps_prior_sd=bloom_eps[1],
+                      bloom_lambda_init=bloom_lambda[0], bloom_lambda_prior_sd=bloom_lambda[1], **extra)
 
 
 @cli.command()

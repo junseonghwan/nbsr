@@ -63,3 +63,46 @@ def nb_log_density_derivatives(y, mu, phi, second=True):
                + phi - 2.0 * phi * q + (y + r) * (phi * q) ** 2)
     l_vv = r * dl_dr + r ** 2 * d2l_dr2
     return l_u, l_v, l_uu, l_uv, l_vv
+
+
+def log_nb_bloom_mixture(y, mu, phi, eps, lam):
+    """Log density of the contaminated ("bloom") negative binomial,
+
+        y ~ (1 - eps) NB(mu, phi) + eps NB(lam * mu, phi),
+
+    elementwise. eps is the bloom probability (scalar), lam > 1 the bloom multiplier (scalar); both components
+    share the dispersion phi (Var = m + phi m^2)."""
+    a = torch.log1p(-eps) + log_negbinomial(y, mu, phi)
+    b = torch.log(eps) + log_negbinomial(y, lam * mu, phi)
+    # Written out instead of torch.logaddexp, whose double-backward (autograd Hessians) returns nan.
+    m = torch.maximum(a, b).detach()
+    return m + torch.log(torch.exp(a - m) + torch.exp(b - m))
+
+
+def nb_bloom_responsibility(y, mu, phi, eps, lam):
+    """P(bloom | y) elementwise under log_nb_bloom_mixture."""
+    l0 = log_negbinomial(y, mu, phi)
+    l1 = log_negbinomial(y, lam * mu, phi)
+    a, b = torch.log1p(-eps) + l0, torch.log(eps) + l1
+    return torch.exp(b - torch.logaddexp(a, b))
+
+
+def nb_bloom_log_density_derivatives(y, mu, phi, eps, lam, second=True):
+    """Derivatives of log_nb_bloom_mixture with respect to u = log mu and v = log phi, elementwise, in the
+    same layout as nb_log_density_derivatives. With r = P(bloom | y) and component derivatives f0 (at mu)
+    and f1 (at lam mu; d log(lam mu)/du = 1 so the same formulas apply),
+        l_u  = (1-r) f0_u + r f1_u
+        l_uu = (1-r) f0_uu + r f1_uu + r (1-r) (f1_u - f0_u)^2
+    and likewise for v and the cross term."""
+    r = nb_bloom_responsibility(y, mu, phi, eps, lam)
+    d0 = nb_log_density_derivatives(y, mu, phi, second=second)
+    d1 = nb_log_density_derivatives(y, lam * mu, phi, second=second)
+    l_u = (1 - r) * d0[0] + r * d1[0]
+    l_v = (1 - r) * d0[1] + r * d1[1]
+    if not second:
+        return l_u, l_v, None, None, None
+    du, dv = d1[0] - d0[0], d1[1] - d0[1]
+    l_uu = (1 - r) * d0[2] + r * d1[2] + r * (1 - r) * du ** 2
+    l_uv = (1 - r) * d0[3] + r * d1[3] + r * (1 - r) * du * dv
+    l_vv = (1 - r) * d0[4] + r * d1[4] + r * (1 - r) * dv ** 2
+    return l_u, l_v, l_uu, l_uv, l_vv

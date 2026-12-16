@@ -15,6 +15,7 @@ import torch
 from nbsr.dispersion import DispersionModel
 from nbsr.legacy import convert_legacy_dispersion_model, upgrade_state_dict
 from nbsr.nbsr_config import NBSRConfig
+from nbsr.nbsr_bloom import NBSRBloom
 from nbsr.nbsr_dispersion import NBSRTrended
 from nbsr.negbinomial_model import NegativeBinomialRegressionModel
 from nbsr.utils import construct_tensor_from_coldata, create_directory, read_file_if_exists
@@ -93,8 +94,15 @@ def construct_model(config):
             if disp_model is None:
                 print("Dispersion trend will be estimated.")
                 disp_model = build_dispersion_model(config, Y.shape[1], W)
-            model = NBSRTrended(X, Y, disp_model, beta_prior_sd=beta_prior_sd, pivot=pivot)
+            if config.bloom_mixture:
+                print(f"Bloom mixture: eps init {config.bloom_eps_init}, lambda init {config.bloom_lambda_init}.")
+                model = NBSRBloom(X, Y, disp_model, beta_prior_sd=beta_prior_sd, pivot=pivot,
+                                  eps_init=config.bloom_eps_init, eps_prior_sd=config.bloom_eps_prior_sd,
+                                  lambda_init=config.bloom_lambda_init, lambda_prior_sd=config.bloom_lambda_prior_sd)
+            else:
+                model = NBSRTrended(X, Y, disp_model, beta_prior_sd=beta_prior_sd, pivot=pivot)
         else:
+            assert not config.bloom_mixture, "bloom_mixture requires trended_dispersion"
             print("Run NBSR with one free dispersion per feature.")
             model = NegativeBinomialRegressionModel(X, Y, beta_prior_sd=beta_prior_sd, dispersion_prior=disp_model,
                                                     dispersion=None, pivot=pivot)
@@ -201,6 +209,8 @@ def fit_once(config):
     if isinstance(model, NBSRTrended):
         phi = model.dispersion(pi)
         save_dispersion_model_outputs(model.disp_model, output_path)
+        if isinstance(model, NBSRBloom):
+            save_bloom_outputs(model, output_path)
     else:
         phi = model.softplus(model.phi)
     np.savetxt(output_path / "nbsr_beta.csv", model.beta.detach().numpy().transpose(), delimiter=",")
@@ -228,3 +238,11 @@ def save_dispersion_model_outputs(disp_model, output_path):
             np.savetxt(output_path / "nbsr_dispersion_bw.csv", disp_model.b_w.numpy(), delimiter=",")
         if disp_model.estimate_sd:
             np.savetxt(output_path / "nbsr_dispersion_sd.csv", disp_model.get_sd().numpy(), delimiter=",")
+
+
+def save_bloom_outputs(model, output_path):
+    """nbsr_bloom.csv (eps, lambda) and nbsr_bloom_resp.csv (P(bloom | y), features x samples)."""
+    output_path = Path(output_path)
+    with torch.no_grad():
+        pd.DataFrame({"eps": [model.eps.item()], "lambda": [model.lam.item()]}).to_csv(output_path / "nbsr_bloom.csv", index=False)
+        np.savetxt(output_path / "nbsr_bloom_resp.csv", model.responsibilities().numpy().transpose(), delimiter=",")

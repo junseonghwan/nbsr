@@ -110,6 +110,12 @@ class NegativeBinomialRegressionModel(torch.nn.Module):
         (c and c2, (N, J) or 0). Fixed/free per-feature dispersions do not depend on pi."""
         return self.dispersion(pi), 0.0, 0.0
 
+    def _density_derivatives(self, mu, phi, second):
+        """Elementwise derivatives of the per-observation log density with respect to u = log mu and
+        v = log phi (see distributions.nb_log_density_derivatives); subclasses with another observation
+        model override this."""
+        return nb_log_density_derivatives(self.Y, mu, phi, second=second)
+
     def _score_terms(self, beta, second=False):
         pi, _ = self.predict(beta, self.X)
         pi = pi.detach()
@@ -117,7 +123,7 @@ class NegativeBinomialRegressionModel(torch.nn.Module):
         phi, c, c2 = self._dispersion_terms(pi)
         phi = phi.detach() if torch.is_tensor(phi) else phi
         trended = torch.is_tensor(c)
-        l_u, l_v, l_uu, l_uv, l_vv = nb_log_density_derivatives(self.Y, mu, phi, second=second)
+        l_u, l_v, l_uu, l_uv, l_vv = self._density_derivatives(mu, phi, second)
         # d l_ij / d u_ij along the model, where log phi may move with u through c.
         G = l_u + c * l_v if trended else l_u
         if not second:
