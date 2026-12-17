@@ -15,7 +15,8 @@ from nbsr.utils import kron_hessian
 
 class NegativeBinomialRegressionModel(torch.nn.Module):
     # when dispersion prior is unspecified, default to no prior.
-    def __init__(self, X, Y, beta_prior_sd=10.0, dispersion_prior=None, dispersion=None, pivot=False):
+    def __init__(self, X, Y, beta_prior_sd=10.0, dispersion_prior=None, dispersion=None, pivot=False,
+                 centred_prior=False, shift_prior_sd=100.0):
         """
         X : (N, P) design with intercept; Y : (N, J) counts.
         beta_prior_sd : prior sd of beta, a scalar or one value per covariate (intercept first). Fixed, not
@@ -24,6 +25,13 @@ class NegativeBinomialRegressionModel(torch.nn.Module):
         dispersion_prior : a DispersionModel acting as a log-normal prior on free per-feature dispersions.
         dispersion : fixed per-feature dispersions (array of length J); None = free parameters.
         pivot : fix the last feature's coefficients at zero (reference category).
+        centred_prior : put the prior on the CLR (centred) coefficients instead of the ALR ones. With iid
+            N(0, sd) on the K = J-1 ALR coefficients, the reference's CLR coefficient -mean(beta) gets the
+            induced prior N(0, sd^2/K): a near-hard constraint that the reference is the exact centre of
+            the effect, which biases it (and only it) whenever the effects do not average to zero. Here
+            instead each of the J CLR coefficients b_j - mean_J(b), reference included (b_J = 0), is
+            N(0, sd), and the common shift mean_J(b) is N(0, shift_prior_sd), wide.
+        shift_prior_sd : prior sd of the common shift under centred_prior.
         """
         super().__init__()
         assert isinstance(X, torch.Tensor) and isinstance(Y, torch.Tensor)
@@ -47,6 +55,8 @@ class NegativeBinomialRegressionModel(torch.nn.Module):
             sd = sd.expand(self.covariate_count)
         assert sd.numel() == self.covariate_count, "beta_prior_sd must be a scalar or one value per covariate"
         self.register_buffer("beta_prior_sd", sd.clone())
+        self.centred_prior = centred_prior
+        self.register_buffer("shift_prior_sd", torch.tensor(float(shift_prior_sd), dtype=torch.float64))
 
         # The parameters we adjust during training.
         self.dim = self.rna_count - 1 if pivot else self.rna_count
@@ -82,11 +92,23 @@ class NegativeBinomialRegressionModel(torch.nn.Module):
 
     log_likelihood_beta = log_likelihood
 
+    def _coefficients_with_reference(self, beta):
+        """(P, J) coefficients, the reference's zero column appended when pivot=True."""
+        beta_ = beta.reshape(self.covariate_count, self.dim)
+        if self.pivot:
+            beta_ = torch.cat([beta_, torch.zeros(self.covariate_count, 1, dtype=beta.dtype, device=beta.device)], 1)
+        return beta_
+
     def log_beta_prior(self, beta):
+        sd = self.beta_prior_sd
+        if self.centred_prior:
+            b = self._coefficients_with_reference(beta)                     # (P, J)
+            shift = b.mean(1, keepdim=True)
+            centred = log_normal(b - shift, torch.zeros_like(shift), sd[:, None]).sum()
+            return centred + log_normal(shift.squeeze(1), torch.zeros_like(sd), self.shift_prior_sd).sum()
         # Flat beta is covariate-major (see predict: X @ beta.reshape(covariate_count, dim)).
         # Transpose so that column d holds covariate d and broadcasts against sd[d].
         beta_ = beta.reshape(self.covariate_count, self.dim).T
-        sd = self.beta_prior_sd
         return torch.sum(log_normal(beta_, torch.zeros_like(sd), sd))
 
     def log_posterior(self, beta):
@@ -144,10 +166,30 @@ class NegativeBinomialRegressionModel(torch.nn.Module):
         return self.log_lik_gradient_persample(beta).sum(0)
 
     def log_beta_prior_gradient(self, beta):
+        if self.centred_prior:
+            b = self._coefficients_with_reference(beta)                     # (P, J)
+            J = b.shape[1]
+            shift = b.mean(1, keepdim=True)
+            # d/db_k of -sum_j (b_j - shift)^2 / (2 sd^2) is -(b_k - shift) / sd^2 (the shift's derivative drops
+            # out since the centred values sum to zero); d/db_k of -shift^2 / (2 tau^2) is -shift / (J tau^2).
+            g = -(b - shift) / self.beta_prior_sd[:, None] ** 2 - shift / (J * self.shift_prior_sd ** 2)
+            return g[:, :self.dim].flatten()
         beta_ = beta.reshape(self.covariate_count, self.dim).T
         log_prior_grad = -beta_ / self.beta_prior_sd ** 2
         # beta_ is (dim, covariate_count); transpose back so the flat gradient is covariate-major like beta.
         return log_prior_grad.T.flatten()
+
+    def log_beta_prior_hessian(self, beta):
+        """(P*dim, P*dim) Hessian of the log prior, block diagonal over covariates."""
+        sd = self.beta_prior_sd.to(beta.dtype)
+        if not self.centred_prior:
+            return -torch.diag((1.0 / sd ** 2).repeat_interleave(self.dim))
+        J = self.dim + (1 if self.pivot else 0)
+        K = self.dim
+        ones = torch.ones(K, K, dtype=beta.dtype, device=beta.device)
+        eye = torch.eye(K, dtype=beta.dtype, device=beta.device)
+        blocks = [-(eye - ones / J) / sd[d] ** 2 - ones / (J ** 2 * self.shift_prior_sd ** 2) for d in range(self.covariate_count)]
+        return torch.block_diag(*blocks)
 
     def log_posterior_gradient(self, beta):
         return self.log_lik_gradient(beta) + self.log_beta_prior_gradient(beta)
@@ -162,8 +204,4 @@ class NegativeBinomialRegressionModel(torch.nn.Module):
         return kron_hessian(self.X, pi, A=A, B=-G, dim=self.dim)
 
     def log_posterior_hessian(self, beta):
-        H_lik = self.log_likelihood_hessian(beta)
-        # Flat beta is covariate-major (index d*dim + k), so covariate d's sd repeats dim times consecutively.
-        sd = self.beta_prior_sd.repeat_interleave(self.dim).to(H_lik.dtype)
-        # log N(beta; 0, sd) has Hessian -1/sd^2 on the diagonal.
-        return H_lik - torch.diag(1.0 / sd ** 2)
+        return self.log_likelihood_hessian(beta) + self.log_beta_prior_hessian(beta)

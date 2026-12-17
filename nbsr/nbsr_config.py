@@ -42,6 +42,8 @@ class NBSRConfig():
     eb_iterations: int = 3000            # iterations for fitting the dispersion model at DESeq2's composition
     eb_lr: float = 0.05
     use_cuda_if_available: bool = True
+    centred_prior: bool = False          # prior on the CLR coefficients (reference included) + wide prior on the shift
+    shift_prior_sd: float = 100.0        # prior sd of the common shift under centred_prior
     # Contaminated ("bloom") observation model, nbsr/nbsr_bloom.py; requires trended_dispersion.
     bloom_mixture: bool = False
     bloom_eps_init: float = 0.01        # initial / prior-centre bloom probability

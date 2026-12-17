@@ -80,10 +80,13 @@ def construct_model(config):
 
     pivot = config.pivot
     beta_prior_sd = config.beta_prior_sd if config.beta_prior_sd is not None else config.stage1_prior_sd
+    prior_kw = dict(centred_prior=config.centred_prior, shift_prior_sd=config.shift_prior_sd)
+    if config.centred_prior:
+        print(f"Centred (CLR) prior on beta, shift prior sd {config.shift_prior_sd}.")
     disp_model = None
     if dispersion is not None:
         print("Run NBSR with pre-specified dispersion values.")
-        model = NegativeBinomialRegressionModel(X, Y, beta_prior_sd=beta_prior_sd, dispersion=dispersion, pivot=pivot)
+        model = NegativeBinomialRegressionModel(X, Y, beta_prior_sd=beta_prior_sd, dispersion=dispersion, pivot=pivot, **prior_kw)
     else:
         if dispersion_model_path is not None:
             print(f"Loading the dispersion model from {dispersion_model_path}")
@@ -96,16 +99,16 @@ def construct_model(config):
                 disp_model = build_dispersion_model(config, Y.shape[1], W)
             if config.bloom_mixture:
                 print(f"Bloom mixture: eps init {config.bloom_eps_init}, lambda init {config.bloom_lambda_init}.")
-                model = NBSRBloom(X, Y, disp_model, beta_prior_sd=beta_prior_sd, pivot=pivot,
+                model = NBSRBloom(X, Y, disp_model, beta_prior_sd=beta_prior_sd, pivot=pivot, **prior_kw,
                                   eps_init=config.bloom_eps_init, eps_prior_sd=config.bloom_eps_prior_sd,
                                   lambda_init=config.bloom_lambda_init, lambda_prior_sd=config.bloom_lambda_prior_sd)
             else:
-                model = NBSRTrended(X, Y, disp_model, beta_prior_sd=beta_prior_sd, pivot=pivot)
+                model = NBSRTrended(X, Y, disp_model, beta_prior_sd=beta_prior_sd, pivot=pivot, **prior_kw)
         else:
             assert not config.bloom_mixture, "bloom_mixture requires trended_dispersion"
             print("Run NBSR with one free dispersion per feature.")
             model = NegativeBinomialRegressionModel(X, Y, beta_prior_sd=beta_prior_sd, dispersion_prior=disp_model,
-                                                    dispersion=None, pivot=pivot)
+                                                    dispersion=None, pivot=pivot, **prior_kw)
 
     hold_dispersion = dispersion_model_path is not None and not config.update_dispersion
     params = [p for name, p in model.named_parameters() if not (hold_dispersion and "disp_model" in name)]

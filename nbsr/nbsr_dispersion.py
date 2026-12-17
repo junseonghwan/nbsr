@@ -13,8 +13,9 @@ from nbsr.negbinomial_model import NegativeBinomialRegressionModel
 
 class NBSRTrended(NegativeBinomialRegressionModel):
 
-    def __init__(self, X, Y, disp_model, beta_prior_sd=10.0, pivot=False):
-        super().__init__(X, Y, beta_prior_sd=beta_prior_sd, dispersion_prior=disp_model, dispersion=None, pivot=pivot)
+    def __init__(self, X, Y, disp_model, beta_prior_sd=10.0, pivot=False, centred_prior=False, shift_prior_sd=100.0):
+        super().__init__(X, Y, beta_prior_sd=beta_prior_sd, dispersion_prior=disp_model, dispersion=None, pivot=pivot,
+                         centred_prior=centred_prior, shift_prior_sd=shift_prior_sd)
         assert disp_model.feature_count == self.rna_count, "dispersion model built for a different number of features"
         self.phi = None
 

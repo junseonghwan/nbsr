@@ -84,7 +84,8 @@ def elicit_prior(config):
         print("Fitting the dispersion model at DESeq2's composition.")
         pi_hat = deseq2_composition(counts_pd, coldata_pd, config.column_names)
         disp_model = build_dispersion_model(config, Y.shape[1], W)
-        holder = NBSRTrended(X, Y, disp_model=disp_model, beta_prior_sd=config.stage1_prior_sd, pivot=config.pivot)
+        holder = NBSRTrended(X, Y, disp_model=disp_model, beta_prior_sd=config.stage1_prior_sd, pivot=config.pivot,
+                             centred_prior=config.centred_prior, shift_prior_sd=config.shift_prior_sd)
         fit_dispersion_model_to_composition(holder, pi_hat, config.eb_iterations, config.eb_lr)
         torch.save(disp_model, output_path / "disp_model.pth")
         save_dispersion_model_outputs(disp_model, output_path)

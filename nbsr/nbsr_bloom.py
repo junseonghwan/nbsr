@@ -27,9 +27,10 @@ from nbsr.nbsr_dispersion import NBSRTrended
 
 class NBSRBloom(NBSRTrended):
 
-    def __init__(self, X, Y, disp_model, beta_prior_sd=10.0, pivot=False,
+    def __init__(self, X, Y, disp_model, beta_prior_sd=10.0, pivot=False, centred_prior=False, shift_prior_sd=100.0,
                  eps_init=0.01, eps_prior_sd=1.0, lambda_init=30.0, lambda_prior_sd=1.0):
-        super().__init__(X, Y, disp_model, beta_prior_sd=beta_prior_sd, pivot=pivot)
+        super().__init__(X, Y, disp_model, beta_prior_sd=beta_prior_sd, pivot=pivot,
+                         centred_prior=centred_prior, shift_prior_sd=shift_prior_sd)
         assert 0 < eps_init < 1 and lambda_init > 1
         self.logit_eps = torch.nn.Parameter(torch.tensor(math.log(eps_init / (1 - eps_init)), dtype=torch.float64))
         self.log_lambda = torch.nn.Parameter(torch.tensor(math.log(lambda_init), dtype=torch.float64))
